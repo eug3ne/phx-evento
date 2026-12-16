@@ -24,7 +24,7 @@ Run the deterministic tests with:
 python3 -m unittest discover -s offline_attribution/tests
 ```
 
-SQLite allows one writer per database file. The concurrency test starts independent writer processes with partitioned SQLite logs, merges the events, then verifies byte-identical replay output regardless of merge order. The UI stores its local event log at `offline_attribution/data/events.sqlite3`; that generated database is ignored by Git.
+SQLite allows one writer per database file. The concurrency test starts independent writer processes with partitioned SQLite logs. After each batch, it compares the incremental merged result with a full replay and requires byte-identical canonical JSON regardless of partition merge order. The UI stores its local event log at `offline_attribution/data/events.sqlite3`; that generated database is ignored by Git.
 
 ---
 
