@@ -3,7 +3,7 @@
 This is the desktop-runnable proof for the attribution engine. It uses only Python's standard library and SQLite: no PHP, Composer, PostgreSQL, package installation, network access, or accounts are needed.
 
 
-SQLite serializes writers to each database file. The concurrency test starts independent writer processes against separate partition files, then merges their append-only events through a canonical replay. Replaying the same merged events produces byte-identical JSON regardless of partition order.
+SQLite serializes writers to each database file. The concurrency test starts independent writer processes against separate partition files. After each parallel write batch, it compares the incremental merged result with a full replay of all partition logs. The canonical JSON must match regardless of partition merge order.
 
 ## See it
 

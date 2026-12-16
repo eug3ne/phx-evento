@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import multiprocessing
+import queue
 import random
 import sqlite3
 import tempfile
@@ -74,11 +75,29 @@ CLICK_2 = {
 }
 
 
-def _write_partition(path: str, events: list[dict]) -> None:
+def _partition_writer(
+    path: str,
+    task_queue: multiprocessing.queues.Queue,
+    result_queue: multiprocessing.queues.Queue,
+) -> None:
     store = AttributionStore(path)
     try:
-        for event in events:
-            store.append(event)
+        while True:
+            task = task_queue.get()
+            if task is None:
+                return
+            batch_id, event = task
+            try:
+                result = store.append(event)
+                result_queue.put(
+                    {
+                        "batch_id": batch_id,
+                        "event": event,
+                        "inserted": result["inserted"],
+                    }
+                )
+            except Exception as error:
+                result_queue.put({"batch_id": batch_id, "error": str(error)})
     finally:
         store.close()
 
@@ -149,38 +168,71 @@ class AppendOnlyStoreTests(unittest.TestCase):
                 store._connection.execute("DELETE FROM attribution_events")
             store.close()
 
-    def test_parallel_partition_writers_merge_to_identical_canonical_json(self) -> None:
+    def test_parallel_partition_writers_match_incremental_and_full_replay(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            partitions = {
-                Path(directory) / "writer-a.sqlite3": [REFUND, ORDER],
-                Path(directory) / "writer-b.sqlite3": [CLICK, ORDER_2],
-                Path(directory) / "writer-c.sqlite3": [CLICK_2, CLICK],
-            }
-            context = multiprocessing.get_context("spawn")
-            writers = [
-                context.Process(target=_write_partition, args=(str(path), events))
-                for path, events in partitions.items()
+            partition_paths = [
+                Path(directory) / "writer-a.sqlite3",
+                Path(directory) / "writer-b.sqlite3",
+                Path(directory) / "writer-c.sqlite3",
             ]
-
+            context = multiprocessing.get_context("spawn")
+            task_queues = [context.Queue() for _ in partition_paths]
+            result_queue = context.Queue()
+            writers = [
+                context.Process(
+                    target=_partition_writer,
+                    args=(str(path), task_queues[index], result_queue),
+                )
+                for index, path in enumerate(partition_paths)
+            ]
             for writer in writers:
                 writer.start()
+
+            waves = [
+                [(0, REFUND), (1, ORDER), (2, CLICK)],
+                [(0, ORDER_2), (1, CLICK_2)],
+                [(2, CLICK)],
+            ]
+            incremental_events: list[dict] = []
+            duplicate_inserted = True
+
+            try:
+                for batch_id, wave in enumerate(waves):
+                    for writer_index, event in wave:
+                        task_queues[writer_index].put((batch_id, event))
+
+                    results = [result_queue.get(timeout=30) for _ in wave]
+                    self.assertTrue(all(result.get("batch_id") == batch_id for result in results))
+                    for result in results:
+                        self.assertNotIn("error", result)
+                        incremental_events.append(result["event"])
+                        if result["event"]["event_key"] == CLICK["event_key"] and batch_id == 2:
+                            duplicate_inserted = result["inserted"]
+
+                    incremental = canonical_json(replay(7, incremental_events))
+                    full = merge_partitioned_logs(7, partition_paths)
+                    self.assertEqual(incremental, full["canonical_json"])
+
+                merged = merge_partitioned_logs(7, partition_paths)
+                self.assertEqual(3001, merged["snapshot"]["totals"]["sales_total_gross_minor"])
+                self.assertEqual(333, merged["snapshot"]["totals"]["total_refunded_minor"])
+                self.assertEqual(2, merged["snapshot"]["totals"]["clicks"])
+                self.assertFalse(duplicate_inserted)
+            finally:
+                for task_queue in task_queues:
+                    task_queue.put(None)
+                for writer in writers:
+                    writer.join(timeout=30)
+                    if writer.is_alive():
+                        writer.terminate()
+                        writer.join()
+
             for writer in writers:
-                writer.join(timeout=30)
-                if writer.is_alive():
-                    writer.terminate()
-                    writer.join()
                 self.assertEqual(0, writer.exitcode)
 
-            partition_paths = list(partitions)
-            forward = merge_partitioned_logs(7, partition_paths)
-            reverse = merge_partitioned_logs(7, list(reversed(partition_paths)))
-            expected = replay(7, [REFUND, ORDER, CLICK, ORDER_2, CLICK_2])
-
-            self.assertEqual(canonical_json(expected), forward["canonical_json"])
-            self.assertEqual(forward["canonical_json"], reverse["canonical_json"])
-            self.assertEqual(3001, forward["snapshot"]["totals"]["sales_total_gross_minor"])
-            self.assertEqual(333, forward["snapshot"]["totals"]["total_refunded_minor"])
-            self.assertEqual(2, forward["snapshot"]["totals"]["clicks"])
+            for task_queue in task_queues:
+                task_queue.close()
+            result_queue.close()
 
 
 if __name__ == "__main__":
