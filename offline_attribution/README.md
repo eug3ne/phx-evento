@@ -2,6 +2,9 @@
 
 This is the desktop-runnable proof for the attribution engine. It uses only Python's standard library and SQLite: no PHP, Composer, PostgreSQL, package installation, network access, or accounts are needed.
 
+
+SQLite serializes writers to each database file. The concurrency test starts independent writer processes against separate partition files, then merges their append-only events through a canonical replay. Replaying the same merged events produces byte-identical JSON regardless of partition order.
+
 ## See it
 
 From the repository root, run:
@@ -17,5 +20,6 @@ The SQLite database is created at `offline_attribution/data/events.sqlite3`. Eve
 ```sh
 python3 -m unittest discover -s offline_attribution/tests
 ```
-
-The Laravel/PHP application remains in the repository as the production scaffold. The local demo avoids depending on a PHP or database server that may not be present on the desktop.
+## Disclaimer
+The Laravel/PHP application remains in the repository as a legacy reference scaffold.
+The desktop attribution deliverable is Python + SQLite and does not depend on it.

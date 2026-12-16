@@ -203,3 +203,25 @@ class AttributionStore:
             return replay(event_id, events)
         except EventValidationError:
             raise
+
+
+def merge_partitioned_logs(event_id: int, partition_paths: list[str | Path]) -> dict[str, Any]:
+    """Merge independent SQLite writer logs into one canonical replay."""
+    events: list[dict[str, Any]] = []
+
+    for path in partition_paths:
+        connection = sqlite3.connect(str(path), timeout=10)
+        try:
+            rows = connection.execute(
+                "SELECT payload_json FROM attribution_events WHERE event_id = ?",
+                (event_id,),
+            ).fetchall()
+            events.extend(json.loads(row[0]) for row in rows)
+        finally:
+            connection.close()
+
+    snapshot = replay(event_id, events)
+    return {
+        "snapshot": snapshot,
+        "canonical_json": canonical_json(snapshot),
+    }

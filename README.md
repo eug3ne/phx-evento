@@ -2,9 +2,35 @@
 
 **Evento** is a deterministic attribution and statistics engine with a thin Laravel scaffold. It derives event and campaign totals from an append-only order, refund, and click log, using exact minor-unit money.
 
+**Evento** desktop attribution core runs on Python and SQLite** from `offline_attribution/`. It derives event and campaign totals from an append-only order, refund, and click log using exact minor-unit money. The Laravel application remains as a source/reference scaffold and is not required for the desktop demo.
+
+---
+
+## Desktop attribution: Python + SQLite
+
+The desktop demo uses Python's standard library and built-in `sqlite3` module. It needs no PHP, Composer, PostgreSQL, package installation, or Internet access.
+
+From the repository root, start the local browser app:
+
+```sh
+python3 -m offline_attribution.server
+```
+
+Open `http://127.0.0.1:8000` in Chrome and select “Load demo stream.” The demo sends a refund before its order, then a late click, then a duplicate click. The page shows the append order, exact-cent projections, campaign attribution, and canonical replay JSON.
+
+Run the deterministic tests with:
+
+```sh
+python3 -m unittest discover -s offline_attribution/tests
+```
+
+SQLite allows one writer per database file. The concurrency test starts independent writer processes with partitioned SQLite logs, merges the events, then verifies byte-identical replay output regardless of merge order. The UI stores its local event log at `offline_attribution/data/events.sqlite3`; that generated database is ignored by Git.
+
 ---
 
 ## Tech Stack
+
+The following stack describes the optional Laravel reference scaffold. It is not required to run the desktop attribution demo.
 
 | Layer | Technology |
 | :--- | :--- |
@@ -71,7 +97,7 @@ app/
 
 ---
 
-## Prerequisites
+## Laravel reference scaffold: prerequisites
 
 - **PHP** >= 8.3 (with `pdo_pgsql`, `bcmath`, `mbstring`, `xml`, `gd`/`imagick` extensions)
 - **Composer** 2.x
@@ -80,7 +106,7 @@ app/
 
 ---
 
-## Installation
+## Laravel reference scaffold: installation
 
 ### 1. Clone the Repository & Install Dependencies
 
@@ -138,7 +164,7 @@ php artisan key:generate && php artisan salt:generate && php artisan migrate --s
 
 ---
 
-## Running the Application
+## Laravel reference scaffold: running the application
 
 ### 1. Start the Local Server
 
