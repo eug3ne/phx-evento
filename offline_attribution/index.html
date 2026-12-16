@@ -75,6 +75,7 @@
     .stat-icon { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 9px; color: var(--blue); background: #eef1ff; }
     .stat-value { margin-top: 15px; font-size: 29px; font-weight: 780; letter-spacing: -.05em; }
     .stat-note { color: var(--muted); font-size: 11px; }
+    .summary-line { margin: -10px 0 17px; color: var(--muted); font-size: 12px; }
 
     .layout { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); gap: 18px; align-items: start; }
     .panel { padding: 21px; }
@@ -155,26 +156,26 @@
       </div>
     </section>
 
-    <section class="stats" aria-label="Event totals">
+    <section class="stats" aria-label="Attribution credit totals">
       <article class="stat">
-        <div class="stat-label">Gross sales <span class="stat-icon">↗</span></div>
+        <div class="stat-label">Gross credit <span class="stat-icon">↗</span></div>
         <div class="stat-value" id="gross">AUD 0.00</div>
-        <div class="stat-note">integer minor units</div>
+        <div class="stat-note">allocated across eligible clicks</div>
       </article>
       <article class="stat">
-        <div class="stat-label">Refunded <span class="stat-icon">↩</span></div>
+        <div class="stat-label">Refund clawback <span class="stat-icon">↩</span></div>
         <div class="stat-value" id="refunded">AUD 0.00</div>
-        <div class="stat-note">bounded by original order</div>
+        <div class="stat-note">pro rata to original credit</div>
       </article>
       <article class="stat">
-        <div class="stat-label">Orders <span class="stat-icon">#</span></div>
-        <div class="stat-value" id="orders">0</div>
-        <div class="stat-note"><span id="attendees">0</span> attendees registered</div>
+        <div class="stat-label">Cancel clawback <span class="stat-icon">×</span></div>
+        <div class="stat-value" id="cancelled">AUD 0.00</div>
+        <div class="stat-note">unrefunded credit removed</div>
       </article>
       <article class="stat">
-        <div class="stat-label">Clicks <span class="stat-icon">◎</span></div>
-        <div class="stat-value" id="clicks">0</div>
-        <div class="stat-note">late clicks resolve by click ID</div>
+        <div class="stat-label">Net credit <span class="stat-icon">=</span></div>
+        <div class="stat-value" id="net">AUD 0.00</div>
+        <div class="stat-note">exact integer cents</div>
       </article>
     </section>
 
@@ -204,15 +205,15 @@
           <div class="panel-head">
             <div>
               <h2>Campaign attribution</h2>
-              <p class="subhead">Click and conversion totals, grouped deterministically.</p>
+              <p class="subhead"><span id="orders">0 orders</span> · <span id="clicks">0 clicks</span> · late clicks can change prior credit</p>
             </div>
             <span class="tag" id="currency">AUD</span>
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Source / campaign</th><th>Clicks</th><th>Orders</th><th>Gross</th></tr></thead>
+              <thead><tr><th>Source / campaign</th><th>Clicks</th><th>Orders</th><th>Gross</th><th>Refund</th><th>Cancel</th><th>Net</th></tr></thead>
               <tbody id="attribution">
-                <tr><td colspan="4" class="hint">No events yet. Load the sample stream.</td></tr>
+                <tr><td colspan="7" class="hint">No events yet. Load the sample stream.</td></tr>
               </tbody>
             </table>
           </div>
@@ -242,7 +243,7 @@
       type: "order",
       occurred_at: "2026-03-02T10:00:00Z",
       order_id: "sample-1",
-      click_id: "click-1",
+      visitor_id: "visitor-1",
       currency: "AUD",
       gross_minor: 1001,
       before_additions_minor: 900,
@@ -284,8 +285,9 @@
       $("currency").textContent = currency;
       $("gross").textContent = money(snapshot.totals.sales_total_gross_minor, currency);
       $("refunded").textContent = money(snapshot.totals.total_refunded_minor, currency);
-      $("orders").textContent = snapshot.totals.orders_created;
-      $("attendees").textContent = snapshot.totals.attendees_registered;
+      $("cancelled").textContent = money(snapshot.totals.total_cancelled_minor, currency);
+      $("net").textContent = money(snapshot.totals.net_minor, currency);
+      $("orders").textContent = `${snapshot.totals.orders_created} orders`;
       $("clicks").textContent = snapshot.totals.clicks;
       $("canonical").textContent = result.canonical_json;
       $("event-count").textContent = `${events.events.length} event${events.events.length === 1 ? "" : "s"}`;
@@ -297,8 +299,11 @@
               <td><span class="source"><span class="source-dot"></span>${escapeHtml(group.utm_source || "direct")}</span><div class="event-meta">${escapeHtml(group.utm_campaign || group.utm_medium || "unlabelled")}</div></td>
               <td>${group.clicks}</td><td>${group.orders_count}</td>
               <td>${money(group.gross_minor, currency)}</td>
+              <td>${money(group.refunded_minor, currency)}</td>
+              <td>${money(group.cancelled_minor, currency)}</td>
+              <td>${money(group.net_minor, currency)}</td>
             </tr>`).join("")
-        : '<tr><td colspan="4" class="hint">No attributed events yet.</td></tr>';
+        : '<tr><td colspan="7" class="hint">No attributed events yet.</td></tr>';
 
       $("events").innerHTML = events.events.length
         ? events.events.map((entry) => `
@@ -334,7 +339,7 @@
     $("demo").addEventListener("click", async () => {
       try {
         const result = await request("/api/demo", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
-        setStatus(result.inserted ? "Demo stream appended: refund first, order next, late click last, then duplicate click." : "Demo stream was already present; duplicates were ignored.", "good");
+        setStatus(result.inserted ? "Demo appended: the late newsletter click steals half the earlier organic credit; refund and cancel clawbacks are replayed." : "Demo stream was already present; duplicates were ignored.", "good");
         await refresh();
       } catch (error) {
         setStatus(error.message, "error");

@@ -1,8 +1,6 @@
 # Evento
 
-**Evento** is a deterministic attribution and statistics engine with a thin Laravel scaffold. It derives event and campaign totals from an append-only order, refund, and click log, using exact minor-unit money.
-
-**Evento** desktop attribution core runs on Python and SQLite** from `offline_attribution/`. It derives event and campaign totals from an append-only order, refund, and click log using exact minor-unit money. The Laravel application remains as a source/reference scaffold and is not required for the desktop demo.
+Evento's desktop attribution core runs on Python and SQLite from `offline_attribution/`. The Laravel application is retained as a reference scaffold and is not required for the desktop demo.
 
 ---
 
@@ -10,13 +8,15 @@
 
 The desktop demo uses Python's standard library and built-in `sqlite3` module. It needs no PHP, Composer, PostgreSQL, package installation, or Internet access.
 
+The credit rule gives equal shares to all clicks for a visitor that occurred before an order. A late click can change the prior credit split on replay. Refunds claw credit back pro rata in exact cents, and a cancellation removes the order's remaining credit.
+
 From the repository root, start the local browser app:
 
 ```sh
 python3 -m offline_attribution.server
 ```
 
-Open `http://127.0.0.1:8000` in Chrome and select “Load demo stream.” The demo sends a refund before its order, then a late click, then a duplicate click. The page shows the append order, exact-cent projections, campaign attribution, and canonical replay JSON.
+Open `http://127.0.0.1:8000` in Chrome and select “Load demo stream.” The demo sends a refund before its order, then adds a late click that takes credit from an earlier touch, then cancels another order. It also retries a duplicate click. The page shows exact-cent credit, refund and cancellation clawbacks, append order, and canonical replay JSON.
 
 Run the deterministic tests with:
 
@@ -24,7 +24,7 @@ Run the deterministic tests with:
 python3 -m unittest discover -s offline_attribution/tests
 ```
 
-SQLite allows one writer per database file. The concurrency test starts independent writer processes with partitioned SQLite logs. After each batch, it compares the incremental merged result with a full replay and requires byte-identical canonical JSON regardless of partition merge order. The UI stores its local event log at `offline_attribution/data/events.sqlite3`; that generated database is ignored by Git.
+SQLite allows one writer per database file. The concurrency test starts independent writer processes with partitioned SQLite logs. Each shard is an immutable event-key map whose merge is commutative, associative, and idempotent. After each batch, the test compares incremental merged state with a full replay and requires byte-identical canonical JSON regardless of merge order. The UI stores its local event log at `offline_attribution/data/events.sqlite3`; that generated database is ignored by Git.
 
 ---
 
