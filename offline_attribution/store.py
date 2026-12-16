@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .engine import EventValidationError, canonical_json, normalize_event, replay
+from .shards import ShardState
 
 
 class EventKeyConflict(ValueError):
@@ -207,7 +208,7 @@ class AttributionStore:
 
 def merge_partitioned_logs(event_id: int, partition_paths: list[str | Path]) -> dict[str, Any]:
     """Merge independent SQLite writer logs into one canonical replay."""
-    events: list[dict[str, Any]] = []
+    merged = ShardState.empty(event_id)
 
     for path in partition_paths:
         connection = sqlite3.connect(str(path), timeout=10)
@@ -216,12 +217,18 @@ def merge_partitioned_logs(event_id: int, partition_paths: list[str | Path]) -> 
                 "SELECT payload_json FROM attribution_events WHERE event_id = ?",
                 (event_id,),
             ).fetchall()
-            events.extend(json.loads(row[0]) for row in rows)
+            partition = ShardState.from_events(
+                event_id,
+                [json.loads(row[0]) for row in rows],
+            )
+            merged = merged.merge(partition)
         finally:
             connection.close()
 
-    snapshot = replay(event_id, events)
+    snapshot = replay(event_id, merged.events())
     return {
         "snapshot": snapshot,
         "canonical_json": canonical_json(snapshot),
+        "shard_state": merged,
+        "shard_state_bytes": merged.canonical_bytes(),
     }

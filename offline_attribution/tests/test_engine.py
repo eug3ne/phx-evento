@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import multiprocessing
-import queue
 import random
 import sqlite3
 import tempfile
@@ -10,6 +9,7 @@ from pathlib import Path
 
 from offline_attribution.engine import EventValidationError, canonical_json, replay
 from offline_attribution.money import from_minor_units, to_minor_units
+from offline_attribution.shards import ShardState
 from offline_attribution.store import AttributionStore, merge_partitioned_logs
 
 
@@ -19,7 +19,7 @@ ORDER = {
     "type": "order",
     "occurred_at": "2026-03-02T10:00:00Z",
     "order_id": "order-1",
-    "click_id": "click-1",
+    "visitor_id": "visitor-1",
     "currency": "AUD",
     "gross_minor": 1001,
     "before_additions_minor": 900,
@@ -45,6 +45,31 @@ CLICK = {
     "type": "click",
     "occurred_at": "2026-03-01T10:00:00Z",
     "click_id": "click-1",
+    "visitor_id": "visitor-1",
+    "attribution": {
+        "utm_source": "newsletter",
+        "utm_medium": "email",
+        "utm_campaign": "march",
+    },
+}
+
+CLICK_OLD = {
+    "event_key": "click:old:event-7",
+    "event_id": 7,
+    "type": "click",
+    "occurred_at": "2026-02-28T10:00:00Z",
+    "click_id": "click-old",
+    "visitor_id": "visitor-1",
+    "attribution": {"utm_source": "search"},
+}
+
+CLICK_LATE = {
+    "event_key": "click:late:event-7",
+    "event_id": 7,
+    "type": "click",
+    "occurred_at": "2026-03-01T10:00:00Z",
+    "click_id": "click-late",
+    "visitor_id": "visitor-1",
     "attribution": {
         "utm_source": "newsletter",
         "utm_medium": "email",
@@ -58,7 +83,7 @@ ORDER_2 = {
     "type": "order",
     "occurred_at": "2026-03-05T10:00:00Z",
     "order_id": "order-2",
-    "click_id": "click-2",
+    "visitor_id": "visitor-2",
     "currency": "AUD",
     "gross_minor": 2000,
     "products_sold": 1,
@@ -71,7 +96,16 @@ CLICK_2 = {
     "type": "click",
     "occurred_at": "2026-03-04T10:00:00Z",
     "click_id": "click-2",
-    "attribution": {"utm_source": "organic"},
+    "visitor_id": "visitor-2",
+    "attribution": {"utm_source": "paid-search"},
+}
+
+CANCEL_2 = {
+    "event_key": "cancel:order-2:event-7",
+    "event_id": 7,
+    "type": "cancel",
+    "occurred_at": "2026-03-06T10:00:00Z",
+    "order_id": "order-2",
 }
 
 
@@ -147,6 +181,48 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaises(EventValidationError):
             replay(7, [CLICK, other_click])
 
+    def test_late_click_steals_credit_refund_is_pro_rata_and_cancel_claws_back(self) -> None:
+        before_late_click = replay(7, [ORDER, REFUND, CLICK_OLD])
+        before_groups = list(before_late_click["attribution"].values())
+        self.assertEqual(1001, before_groups[0]["gross_minor"])
+        self.assertEqual("search", before_groups[0]["utm_source"])
+
+        snapshot = replay(
+            7,
+            [REFUND, ORDER, CLICK_OLD, CLICK_LATE, ORDER_2, CLICK_2, CANCEL_2],
+        )
+        groups = {
+            group["utm_source"]: group
+            for group in snapshot["attribution"].values()
+        }
+
+        self.assertEqual(500, groups["search"]["gross_minor"])
+        self.assertEqual(166, groups["search"]["refunded_minor"])
+        self.assertEqual(334, groups["search"]["net_minor"])
+        self.assertEqual(501, groups["newsletter"]["gross_minor"])
+        self.assertEqual(167, groups["newsletter"]["refunded_minor"])
+        self.assertEqual(334, groups["newsletter"]["net_minor"])
+        self.assertEqual(2000, groups["paid-search"]["gross_minor"])
+        self.assertEqual(2000, groups["paid-search"]["cancelled_minor"])
+        self.assertEqual(0, groups["paid-search"]["net_minor"])
+        self.assertEqual(668, snapshot["totals"]["net_minor"])
+        self.assertEqual(2000, snapshot["totals"]["total_cancelled_minor"])
+        self.assertEqual(1, snapshot["totals"]["orders_cancelled"])
+
+    def test_shard_state_merge_is_commutative_associative_and_idempotent(self) -> None:
+        left = ShardState.from_events(7, [ORDER, REFUND])
+        middle = ShardState.from_events(7, [CLICK_OLD, CLICK_LATE])
+        right = ShardState.from_events(7, [ORDER_2, CLICK_2, CANCEL_2])
+        empty = ShardState.empty(7)
+
+        self.assertEqual(left.merge(middle).canonical_bytes(), middle.merge(left).canonical_bytes())
+        self.assertEqual(
+            left.merge(middle).merge(right).canonical_bytes(),
+            left.merge(middle.merge(right)).canonical_bytes(),
+        )
+        self.assertEqual(left.canonical_bytes(), left.merge(left).canonical_bytes())
+        self.assertEqual(left.canonical_bytes(), left.merge(empty).canonical_bytes())
+
 
 class AppendOnlyStoreTests(unittest.TestCase):
     def test_duplicate_append_is_idempotent_and_log_rejects_mutation(self) -> None:
@@ -188,13 +264,22 @@ class AppendOnlyStoreTests(unittest.TestCase):
             for writer in writers:
                 writer.start()
 
-            waves = [
-                [(0, REFUND), (1, ORDER), (2, CLICK)],
-                [(0, ORDER_2), (1, CLICK_2)],
-                [(2, CLICK)],
-            ]
-            incremental_events: list[dict] = []
-            duplicate_inserted = True
+            randomizer = random.Random(20261216)
+            waves = []
+            for events in (
+                [REFUND, ORDER_2, CLICK_2],
+                [ORDER, CLICK_OLD, CANCEL_2],
+            ):
+                shuffled_events = randomizer.sample(events, len(events))
+                writer_indices = randomizer.sample(range(len(partition_paths)), len(events))
+                waves.append(list(zip(writer_indices, shuffled_events)))
+
+            duplicate_late_clicks = [CLICK_LATE, dict(CLICK_LATE)]
+            randomizer.shuffle(duplicate_late_clicks)
+            duplicate_writers = randomizer.sample([1, 2], 2)
+            waves.append(list(zip(duplicate_writers, duplicate_late_clicks)))
+
+            incremental_state = ShardState.empty(7)
 
             try:
                 for batch_id, wave in enumerate(waves):
@@ -205,19 +290,24 @@ class AppendOnlyStoreTests(unittest.TestCase):
                     self.assertTrue(all(result.get("batch_id") == batch_id for result in results))
                     for result in results:
                         self.assertNotIn("error", result)
-                        incremental_events.append(result["event"])
-                        if result["event"]["event_key"] == CLICK["event_key"] and batch_id == 2:
-                            duplicate_inserted = result["inserted"]
+                        incremental_state = incremental_state.merge(
+                            ShardState.from_events(7, [result["event"]])
+                        )
 
-                    incremental = canonical_json(replay(7, incremental_events))
+                    incremental = canonical_json(replay(7, incremental_state.events()))
                     full = merge_partitioned_logs(7, partition_paths)
+                    reverse = merge_partitioned_logs(7, list(reversed(partition_paths)))
+                    self.assertEqual(incremental_state.canonical_bytes(), full["shard_state_bytes"])
+                    self.assertEqual(full["shard_state_bytes"], reverse["shard_state_bytes"])
                     self.assertEqual(incremental, full["canonical_json"])
 
                 merged = merge_partitioned_logs(7, partition_paths)
                 self.assertEqual(3001, merged["snapshot"]["totals"]["sales_total_gross_minor"])
                 self.assertEqual(333, merged["snapshot"]["totals"]["total_refunded_minor"])
-                self.assertEqual(2, merged["snapshot"]["totals"]["clicks"])
-                self.assertFalse(duplicate_inserted)
+                self.assertEqual(2000, merged["snapshot"]["totals"]["total_cancelled_minor"])
+                self.assertEqual(668, merged["snapshot"]["totals"]["net_minor"])
+                self.assertEqual(3, merged["snapshot"]["totals"]["clicks"])
+                self.assertEqual(7, len(merged["shard_state"].entries))
             finally:
                 for task_queue in task_queues:
                     task_queue.put(None)

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
 
 class EventValidationError(ValueError):
     pass
+
+
+_CURRENCY = re.compile(r"^[A-Z]{3}$")
 
 
 def _timestamp(value: Any) -> str:
@@ -51,7 +55,11 @@ def _attribution_values(value: Any) -> dict[str, str | int | None]:
 def normalize_event(event: dict[str, Any], event_id: int) -> dict[str, Any]:
     if not isinstance(event, dict):
         raise EventValidationError("Events must be JSON objects.")
-    if int(event.get("event_id", 0)) != event_id:
+    try:
+        belongs_to = int(event.get("event_id", 0))
+    except (TypeError, ValueError) as error:
+        raise EventValidationError("event_id must be an integer.") from error
+    if belongs_to != event_id:
         raise EventValidationError("All replay events must belong to the requested event.")
 
     event_key = str(event.get("event_key") or "").strip()
@@ -70,8 +78,12 @@ def normalize_event(event: dict[str, Any], event_id: int) -> dict[str, Any]:
         click_id = str(event.get("click_id") or "").strip()
         if not click_id:
             raise EventValidationError("Click events require a click_id.")
-        result["click_id"] = click_id
-        result["attribution"] = _attribution_values(event.get("attribution"))
+        visitor_id = str(event.get("visitor_id") or "").strip()
+        result.update(
+            click_id=click_id,
+            visitor_id=visitor_id or None,
+            attribution=_attribution_values(event.get("attribution")),
+        )
         return result
 
     order_id = str(event.get("order_id") or "").strip()
@@ -81,11 +93,11 @@ def normalize_event(event: dict[str, Any], event_id: int) -> dict[str, Any]:
 
     if event_type == "order":
         currency = str(event.get("currency") or "AUD").upper()
-        if len(currency) != 3 or not currency.isalpha():
+        if not _CURRENCY.fullmatch(currency):
             raise EventValidationError("Money events require a three-letter currency code.")
-        attribution = _attribution_values(event.get("attribution"))
-        affiliate_id = event.get("affiliate_id")
+        visitor_id = str(event.get("visitor_id") or "").strip()
         result.update(
+            visitor_id=visitor_id or None,
             currency=currency,
             gross_minor=_nonnegative_integer(event.get("gross_minor"), "gross_minor"),
             before_additions_minor=_nonnegative_integer(event.get("before_additions_minor", 0), "before_additions_minor"),
@@ -93,13 +105,13 @@ def normalize_event(event: dict[str, Any], event_id: int) -> dict[str, Any]:
             fee_minor=_nonnegative_integer(event.get("fee_minor", 0), "fee_minor"),
             products_sold=_nonnegative_integer(event.get("products_sold", 1), "products_sold"),
             attendees_registered=_nonnegative_integer(event.get("attendees_registered", 1), "attendees_registered"),
-            affiliate_id=int(affiliate_id) if affiliate_id not in (None, "") else None,
+            affiliate_id=int(event["affiliate_id"]) if event.get("affiliate_id") not in (None, "") else None,
             click_id=str(event["click_id"]).strip() if event.get("click_id") else None,
-            attribution=attribution,
+            attribution=_attribution_values(event.get("attribution")),
         )
     elif event_type == "refund":
         currency = str(event.get("currency") or "AUD").upper()
-        if len(currency) != 3 or not currency.isalpha():
+        if not _CURRENCY.fullmatch(currency):
             raise EventValidationError("Money events require a three-letter currency code.")
         amount = _nonnegative_integer(event.get("amount_minor"), "amount_minor")
         if amount <= 0:
@@ -107,6 +119,30 @@ def normalize_event(event: dict[str, Any], event_id: int) -> dict[str, Any]:
         result.update(currency=currency, amount_minor=amount)
 
     return result
+
+
+def _apportion(amount: int, weights: dict[str, int]) -> dict[str, int]:
+    """Hamilton apportionment with stable lexical tie-breaking and exact sum."""
+    denominator = sum(weights.values())
+    if amount < 0 or denominator <= 0:
+        raise EventValidationError("Cannot apportion an amount over empty or invalid weights.")
+
+    allocations: dict[str, int] = {}
+    remainders: dict[str, int] = {}
+    allocated = 0
+    for key, weight in weights.items():
+        if weight < 0:
+            raise EventValidationError("Apportionment weights cannot be negative.")
+        base, remainder = divmod(amount * weight, denominator)
+        allocations[key] = base
+        remainders[key] = remainder
+        allocated += base
+
+    leftover = amount - allocated
+    priority = sorted(weights, key=lambda key: (-remainders[key], key))
+    for key in priority[:leftover]:
+        allocations[key] += 1
+    return allocations
 
 
 def _empty_totals() -> dict[str, int]:
@@ -119,6 +155,8 @@ def _empty_totals() -> dict[str, int]:
         "total_tax_minor": 0,
         "total_fee_minor": 0,
         "total_refunded_minor": 0,
+        "total_cancelled_minor": 0,
+        "net_minor": 0,
         "orders_created": 0,
         "orders_cancelled": 0,
     }
@@ -148,8 +186,34 @@ def _group(snapshot: dict[str, Any], attribution: dict[str, Any]) -> dict[str, A
             "orders_count": 0,
             "gross_minor": 0,
             "refunded_minor": 0,
+            "cancelled_minor": 0,
+            "net_minor": 0,
         }
     return snapshot["attribution"][key]
+
+
+def _order_touches(
+    order: dict[str, Any],
+    clicks: list[dict[str, Any]],
+    clicks_by_id: dict[str, dict[str, Any]],
+) -> list[tuple[str, dict[str, Any]]]:
+    order_position = (order["occurred_at"], order["event_key"])
+    if order["visitor_id"]:
+        eligible = [
+            click
+            for click in clicks
+            if click["visitor_id"] == order["visitor_id"]
+            and (click["occurred_at"], click["event_key"]) < order_position
+        ]
+    elif order["click_id"] and order["click_id"] in clicks_by_id:
+        click = clicks_by_id[order["click_id"]]
+        eligible = [click] if (click["occurred_at"], click["event_key"]) < order_position else []
+    else:
+        eligible = []
+
+    if eligible:
+        return [(click["event_key"], click["attribution"]) for click in eligible]
+    return [(f"direct:{order['order_id']}", order["attribution"])]
 
 
 def replay(event_id: int, source_events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -162,14 +226,16 @@ def replay(event_id: int, source_events: list[dict[str, Any]]) -> dict[str, Any]
         by_key[key] = event
 
     events = sorted(by_key.values(), key=lambda event: (event["occurred_at"], event["event_key"]))
-    clicks: dict[str, dict[str, Any]] = {}
+    clicks: list[dict[str, Any]] = []
+    clicks_by_id: dict[str, dict[str, Any]] = {}
     orders: dict[str, dict[str, Any]] = {}
     refunds: dict[str, list[dict[str, Any]]] = {}
     status_events: dict[str, list[dict[str, Any]]] = {}
 
     for event in events:
         if event["type"] == "click":
-            clicks.setdefault(event["click_id"], event)
+            clicks.append(event)
+            clicks_by_id.setdefault(event["click_id"], event)
         elif event["type"] == "order":
             order_id = event["order_id"]
             if order_id in orders and orders[order_id] != event:
@@ -194,13 +260,11 @@ def replay(event_id: int, source_events: list[dict[str, Any]]) -> dict[str, Any]
             snapshot["daily"][date] = {"date": date, **_empty_totals()}
         return snapshot["daily"][date]
 
-    for event in events:
-        if event["type"] != "click":
-            continue
-        date = event["occurred_at"][:10]
+    for click in clicks:
+        date = click["occurred_at"][:10]
         daily(date)["clicks"] += 1
         snapshot["totals"]["clicks"] += 1
-        _group(snapshot, event["attribution"])["clicks"] += 1
+        _group(snapshot, click["attribution"])["clicks"] += 1
 
     for order_id, order in orders.items():
         currency = order["currency"]
@@ -216,65 +280,112 @@ def replay(event_id: int, source_events: list[dict[str, Any]]) -> dict[str, Any]
         if refunded_minor > order["gross_minor"]:
             raise EventValidationError(f"Refunds exceed the original amount for order '{order_id}'.")
 
-        cancelled = False
-        for event in status_events.get(order_id, []):
-            cancelled = event["type"] == "cancel"
+        status = status_events.get(order_id, [])
+        cancelled = bool(status and status[-1]["type"] == "cancel")
+        touches = _order_touches(order, clicks, clicks_by_id)
+        credit_weights = {key: 1 for key, _ in touches}
+        credit_minor = _apportion(order["gross_minor"], credit_weights)
+        refund_clawback = _apportion(refunded_minor, credit_minor) if refunded_minor else dict.fromkeys(credit_minor, 0)
+        cancel_clawback = {
+            key: credit_minor[key] - refund_clawback[key] if cancelled else 0
+            for key in credit_minor
+        }
 
         order_date = order["occurred_at"][:10]
-        day = daily(order_date)
-        day["orders_created"] += 1
+        order_day = daily(order_date)
+        order_day["orders_created"] += 1
+        order_day["sales_total_gross_minor"] += order["gross_minor"]
+        order_day["sales_total_before_additions_minor"] += order["before_additions_minor"]
+        order_day["total_tax_minor"] += order["tax_minor"]
+        order_day["total_fee_minor"] += order["fee_minor"]
         snapshot["totals"]["orders_created"] += 1
+        snapshot["totals"]["sales_total_gross_minor"] += order["gross_minor"]
+        snapshot["totals"]["sales_total_before_additions_minor"] += order["before_additions_minor"]
+        snapshot["totals"]["total_tax_minor"] += order["tax_minor"]
+        snapshot["totals"]["total_fee_minor"] += order["fee_minor"]
+        snapshot["totals"]["total_refunded_minor"] += refunded_minor
+        snapshot["totals"]["total_cancelled_minor"] += sum(cancel_clawback.values())
 
         if cancelled:
-            day["orders_cancelled"] += 1
             snapshot["totals"]["orders_cancelled"] += 1
         else:
-            for field in ("products_sold", "attendees_registered"):
-                day[field] += order[field]
-                snapshot["totals"][field] += order[field]
-            for field in (
-                "gross_minor",
-                "before_additions_minor",
-                "tax_minor",
-                "fee_minor",
-            ):
-                total_field = {
-                    "gross_minor": "sales_total_gross_minor",
-                    "before_additions_minor": "sales_total_before_additions_minor",
-                    "tax_minor": "total_tax_minor",
-                    "fee_minor": "total_fee_minor",
-                }[field]
-                day[total_field] += order[field]
-                snapshot["totals"][total_field] += order[field]
+            order_day["products_sold"] += order["products_sold"]
+            order_day["attendees_registered"] += order["attendees_registered"]
+            snapshot["totals"]["products_sold"] += order["products_sold"]
+            snapshot["totals"]["attendees_registered"] += order["attendees_registered"]
 
-            attribution = order["attribution"]
-            if order["click_id"] and order["click_id"] in clicks:
-                click_attribution = clicks[order["click_id"]]["attribution"]
-                attribution = {
-                    key: value if value is not None else click_attribution[key]
-                    for key, value in attribution.items()
-                }
-            if attribution["affiliate_id"] is None:
-                attribution["affiliate_id"] = order["affiliate_id"]
+        group_credit: dict[str, dict[str, Any]] = {}
+        for touch_key, attribution in touches:
+            if credit_minor[touch_key] == 0:
+                continue
+            if attribution["affiliate_id"] is None and order["affiliate_id"] is not None:
+                attribution = {**attribution, "affiliate_id": order["affiliate_id"]}
+            key = _attribute_key(attribution)
+            group_credit.setdefault(
+                key,
+                {
+                    "attribution": attribution,
+                    "gross_minor": 0,
+                    "refunded_minor": 0,
+                    "cancelled_minor": 0,
+                },
+            )
+            group_credit[key]["gross_minor"] += credit_minor[touch_key]
+            group_credit[key]["refunded_minor"] += refund_clawback[touch_key]
+            group_credit[key]["cancelled_minor"] += cancel_clawback[touch_key]
 
+        for credit in group_credit.values():
+            attribution = credit["attribution"]
             group = _group(snapshot, attribution)
             group["orders_count"] += 1
-            group["gross_minor"] += order["gross_minor"]
-            group["refunded_minor"] += refunded_minor
+            group["gross_minor"] += credit["gross_minor"]
+            group["refunded_minor"] += credit["refunded_minor"]
+            group["cancelled_minor"] += credit["cancelled_minor"]
+            group["net_minor"] += (
+                credit["gross_minor"] - credit["refunded_minor"] - credit["cancelled_minor"]
+            )
 
             affiliate_id = attribution["affiliate_id"]
             if affiliate_id is not None:
                 affiliate = snapshot["affiliates"].setdefault(
-                    str(affiliate_id), {"orders_count": 0, "gross_minor": 0}
+                    str(affiliate_id),
+                    {
+                        "orders_count": 0,
+                        "gross_minor": 0,
+                        "refunded_minor": 0,
+                        "cancelled_minor": 0,
+                        "net_minor": 0,
+                    },
                 )
                 affiliate["orders_count"] += 1
-                affiliate["gross_minor"] += order["gross_minor"]
+                affiliate["gross_minor"] += credit["gross_minor"]
+                affiliate["refunded_minor"] += credit["refunded_minor"]
+                affiliate["cancelled_minor"] += credit["cancelled_minor"]
+                affiliate["net_minor"] += (
+                    credit["gross_minor"] - credit["refunded_minor"] - credit["cancelled_minor"]
+                )
 
-        snapshot["totals"]["total_refunded_minor"] += refunded_minor
         for refund in order_refunds:
             daily(refund["occurred_at"][:10])["total_refunded_minor"] += refund["amount_minor"]
+        if cancelled and status:
+            daily(status[-1]["occurred_at"][:10])["orders_cancelled"] += 1
+            daily(status[-1]["occurred_at"][:10])["total_cancelled_minor"] += sum(cancel_clawback.values())
 
-    snapshot["currency"] = snapshot["currency"] or "AUD"
+    snapshot["totals"]["net_minor"] = (
+        snapshot["totals"]["sales_total_gross_minor"]
+        - snapshot["totals"]["total_refunded_minor"]
+        - snapshot["totals"]["total_cancelled_minor"]
+    )
+    if snapshot["currency"] is None:
+        snapshot["currency"] = "AUD"
+
+    for day in snapshot["daily"].values():
+        day["net_minor"] = (
+            day["sales_total_gross_minor"]
+            - day["total_refunded_minor"]
+            - day["total_cancelled_minor"]
+        )
+
     snapshot["daily"] = dict(sorted(snapshot["daily"].items()))
     snapshot["attribution"] = dict(sorted(snapshot["attribution"].items()))
     snapshot["affiliates"] = dict(sorted(snapshot["affiliates"].items()))
