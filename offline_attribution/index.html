@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Evento | Offline Attribution Replay</title>
+  <style>
+    :root {
+      --ink: #17243b;
+      --muted: #68748a;
+      --line: #e2e7ee;
+      --paper: #f5f7fa;
+      --card: #ffffff;
+      --blue: #385bea;
+      --blue-dark: #2444ce;
+      --mint: #d7f5e8;
+      --mint-ink: #17684d;
+      --coral: #e9775e;
+      --shadow: 0 16px 42px rgba(27, 44, 75, .07);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 88% 4%, rgba(201, 219, 255, .48), transparent 22rem),
+        var(--paper);
+      color: var(--ink);
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    button, textarea { font: inherit; }
+    button { cursor: pointer; }
+
+    .shell { max-width: 1240px; margin: 0 auto; padding: 26px 28px 56px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 48px; }
+    .brand { display: flex; gap: 12px; align-items: center; font-weight: 750; letter-spacing: -.03em; }
+    .mark {
+      display: grid; width: 36px; height: 36px; place-items: center;
+      border-radius: 12px; color: white; background: var(--blue);
+      font-size: 15px; font-weight: 800;
+    }
+    .brand small { display: block; color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
+    .offline {
+      display: inline-flex; gap: 8px; align-items: center; padding: 8px 12px;
+      border: 1px solid #c5ebda; border-radius: 99px; background: #e8fbf2;
+      color: var(--mint-ink); font-size: 12px; font-weight: 700;
+    }
+    .offline::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #28a978; }
+
+    .hero { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
+    .eyebrow { color: var(--blue); font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { margin: 8px 0 10px; font-size: clamp(32px, 5vw, 52px); line-height: 1.04; letter-spacing: -.055em; }
+    .intro { max-width: 610px; margin: 0; color: var(--muted); font-size: 16px; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    .button {
+      border: 0; border-radius: 11px; padding: 11px 15px;
+      background: var(--blue); color: #fff; font-weight: 700;
+      box-shadow: 0 7px 16px rgba(56, 91, 234, .18);
+    }
+    .button:hover { background: var(--blue-dark); }
+    .button.secondary { border: 1px solid var(--line); background: white; color: var(--ink); box-shadow: none; }
+    .button.secondary:hover { border-color: #b6c1d2; background: #fafdff; }
+    .button.small { padding: 8px 11px; font-size: 12px; }
+
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 26px 0 20px; }
+    .stat, .panel {
+      border: 1px solid rgba(218, 225, 235, .9); border-radius: 17px;
+      background: var(--card); box-shadow: var(--shadow);
+    }
+    .stat { min-height: 128px; padding: 19px 20px; }
+    .stat-label { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .stat-icon { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 9px; color: var(--blue); background: #eef1ff; }
+    .stat-value { margin-top: 15px; font-size: 29px; font-weight: 780; letter-spacing: -.05em; }
+    .stat-note { color: var(--muted); font-size: 11px; }
+
+    .layout { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); gap: 18px; align-items: start; }
+    .panel { padding: 21px; }
+    .panel-head { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+    h2 { margin: 0; font-size: 17px; letter-spacing: -.025em; }
+    .subhead { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .tag { padding: 5px 8px; border-radius: 7px; background: #f1f3f8; color: #526078; font: 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    textarea {
+      display: block; width: 100%; min-height: 268px; resize: vertical;
+      padding: 14px; border: 1px solid #dfe5ef; border-radius: 11px;
+      background: #101a2b; color: #dbe8ff; outline: none;
+      font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    textarea:focus { border-color: #8196ff; box-shadow: 0 0 0 3px rgba(56, 91, 234, .13); }
+    .form-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+    .hint { color: var(--muted); font-size: 11px; }
+    .status { min-height: 22px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+    .status.error { color: #b34332; }
+    .status.good { color: #17684d; }
+
+    .section-label { margin: 19px 0 8px; color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th { padding: 9px 8px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
+    td { padding: 11px 8px; border-bottom: 1px solid #edf0f5; font-size: 12px; white-space: nowrap; }
+    tr:last-child td { border-bottom: 0; }
+    .source { display: inline-flex; gap: 7px; align-items: center; font-weight: 700; }
+    .source-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--coral); }
+    .mono { color: #66738a; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .event-list { display: grid; gap: 8px; max-height: 232px; overflow: auto; }
+    .event {
+      display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: center;
+      padding: 10px; border: 1px solid #edf0f5; border-radius: 11px; background: #fff;
+    }
+    .event-mark { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 8px; background: #f0f3ff; color: var(--blue); font-weight: 800; font-size: 11px; }
+    .event-title { overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; }
+    .event-meta { color: var(--muted); font-size: 10px; }
+    .event-type { color: #526078; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    details { margin-top: 15px; }
+    summary { cursor: pointer; color: var(--muted); font-size: 11px; font-weight: 650; }
+    pre { max-height: 220px; overflow: auto; padding: 12px; border-radius: 10px; background: #f4f6fa; color: #34425a; font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .footer { margin-top: 20px; color: #8590a3; font-size: 11px; text-align: center; }
+
+    @media (max-width: 850px) {
+      .hero { align-items: start; flex-direction: column; }
+      .layout { grid-template-columns: 1fr; }
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .topbar { margin-bottom: 32px; }
+    }
+    @media (max-width: 480px) {
+      .shell { padding: 18px 14px 36px; }
+      .stats { gap: 9px; }
+      .stat { min-height: 112px; padding: 14px; }
+      .stat-value { font-size: 24px; }
+      .offline { font-size: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="mark">E</div>
+        <div>Evento <small>Attribution Lab</small></div>
+      </div>
+      <div class="offline">Local only · SQLite</div>
+    </header>
+
+    <section class="hero">
+      <div>
+        <div class="eyebrow">Append · Replay · Verify</div>
+        <h1>Attribution that<br>can be replayed.</h1>
+        <p class="intro">Drop events into an append-only log. Late clicks, repeated deliveries, and refunds are replayed into the same exact-cent totals, every time.</p>
+      </div>
+      <div class="hero-actions">
+        <button class="button secondary" id="replay">Replay full log</button>
+        <button class="button" id="demo">Load demo stream</button>
+      </div>
+    </section>
+
+    <section class="stats" aria-label="Event totals">
+      <article class="stat">
+        <div class="stat-label">Gross sales <span class="stat-icon">↗</span></div>
+        <div class="stat-value" id="gross">AUD 0.00</div>
+        <div class="stat-note">integer minor units</div>
+      </article>
+      <article class="stat">
+        <div class="stat-label">Refunded <span class="stat-icon">↩</span></div>
+        <div class="stat-value" id="refunded">AUD 0.00</div>
+        <div class="stat-note">bounded by original order</div>
+      </article>
+      <article class="stat">
+        <div class="stat-label">Orders <span class="stat-icon">#</span></div>
+        <div class="stat-value" id="orders">0</div>
+        <div class="stat-note"><span id="attendees">0</span> attendees registered</div>
+      </article>
+      <article class="stat">
+        <div class="stat-label">Clicks <span class="stat-icon">◎</span></div>
+        <div class="stat-value" id="clicks">0</div>
+        <div class="stat-note">late clicks resolve by click ID</div>
+      </article>
+    </section>
+
+    <section class="layout">
+      <article class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Append an event</h2>
+            <p class="subhead">Re-send the same event_key to verify idempotency.</p>
+          </div>
+          <span class="tag">POST /api/events</span>
+        </div>
+        <textarea id="event-json" spellcheck="false"></textarea>
+        <div class="form-row">
+          <span class="hint">Money fields are integer cents, never floats.</span>
+          <button class="button small" id="append">Append event</button>
+        </div>
+        <div class="status" id="status" role="status"></div>
+        <details>
+          <summary>Canonical replay JSON</summary>
+          <pre id="canonical">{}</pre>
+        </details>
+      </article>
+
+      <div>
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Campaign attribution</h2>
+              <p class="subhead">Click and conversion totals, grouped deterministically.</p>
+            </div>
+            <span class="tag" id="currency">AUD</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Source / campaign</th><th>Clicks</th><th>Orders</th><th>Gross</th></tr></thead>
+              <tbody id="attribution">
+                <tr><td colspan="4" class="hint">No events yet. Load the sample stream.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="panel" style="margin-top: 18px">
+          <div class="panel-head">
+            <div>
+              <h2>Append-only event log</h2>
+              <p class="subhead">Arrival order is shown here. Replay sorts by time and event key.</p>
+            </div>
+            <span class="tag" id="event-count">0 events</span>
+          </div>
+          <div class="event-list" id="events">
+            <div class="hint">The local log is empty.</div>
+          </div>
+        </article>
+      </div>
+    </section>
+    <p class="footer">All data stays in the local SQLite file. No accounts, providers, fonts, or remote assets.</p>
+  </main>
+
+  <script>
+    const exampleOrder = {
+      event_key: "order:sample-1:event-7",
+      event_id: 7,
+      type: "order",
+      occurred_at: "2026-03-02T10:00:00Z",
+      order_id: "sample-1",
+      click_id: "click-1",
+      currency: "AUD",
+      gross_minor: 1001,
+      before_additions_minor: 900,
+      tax_minor: 51,
+      fee_minor: 50,
+      products_sold: 2,
+      attendees_registered: 2,
+      attribution: {utm_source: "newsletter", utm_medium: "email", utm_campaign: "march"}
+    };
+
+    const $ = (id) => document.getElementById(id);
+    $("event-json").value = JSON.stringify(exampleOrder, null, 2);
+
+    function money(minor, currency) {
+      const sign = minor < 0 ? "-" : "";
+      const absolute = Math.abs(minor);
+      return `${currency} ${sign}${Math.floor(absolute / 100)}.${String(absolute % 100).padStart(2, "0")}`;
+    }
+
+    function setStatus(message, kind = "") {
+      $("status").textContent = message;
+      $("status").className = `status ${kind}`;
+    }
+
+    async function request(url, options = {}) {
+      const response = await fetch(url, {cache: "no-store", ...options});
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || body.message || `Request failed (${response.status})`);
+      return body;
+    }
+
+    async function refresh() {
+      const [events, result] = await Promise.all([
+        request("/api/events?event_id=7"),
+        request("/api/stats?event_id=7")
+      ]);
+      const snapshot = result.snapshot;
+      const currency = snapshot.currency || "AUD";
+      $("currency").textContent = currency;
+      $("gross").textContent = money(snapshot.totals.sales_total_gross_minor, currency);
+      $("refunded").textContent = money(snapshot.totals.total_refunded_minor, currency);
+      $("orders").textContent = snapshot.totals.orders_created;
+      $("attendees").textContent = snapshot.totals.attendees_registered;
+      $("clicks").textContent = snapshot.totals.clicks;
+      $("canonical").textContent = result.canonical_json;
+      $("event-count").textContent = `${events.events.length} event${events.events.length === 1 ? "" : "s"}`;
+
+      const groups = Object.values(snapshot.attribution);
+      $("attribution").innerHTML = groups.length
+        ? groups.map((group) => `
+            <tr>
+              <td><span class="source"><span class="source-dot"></span>${escapeHtml(group.utm_source || "direct")}</span><div class="event-meta">${escapeHtml(group.utm_campaign || group.utm_medium || "unlabelled")}</div></td>
+              <td>${group.clicks}</td><td>${group.orders_count}</td>
+              <td>${money(group.gross_minor, currency)}</td>
+            </tr>`).join("")
+        : '<tr><td colspan="4" class="hint">No attributed events yet.</td></tr>';
+
+      $("events").innerHTML = events.events.length
+        ? events.events.map((entry) => `
+            <div class="event">
+              <div class="event-mark">${escapeHtml(entry.type.slice(0, 1).toUpperCase())}</div>
+              <div><div class="event-title">${escapeHtml(entry.event_key)}</div><div class="event-meta">arrived ${entry.sequence} · ${escapeHtml(entry.occurred_at)}</div></div>
+              <div class="event-type">${escapeHtml(entry.type)}</div>
+            </div>`).join("")
+        : '<div class="hint">The local log is empty.</div>';
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (character) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[character]);
+    }
+
+    $("append").addEventListener("click", async () => {
+      try {
+        const event = JSON.parse($("event-json").value);
+        const result = await request("/api/events", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(event)
+        });
+        setStatus(result.inserted ? "Event appended and projections rebuilt." : "Duplicate event ignored; replay is unchanged.", "good");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+
+    $("demo").addEventListener("click", async () => {
+      try {
+        const result = await request("/api/demo", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+        setStatus(result.inserted ? "Demo stream appended: refund first, order next, late click last, then duplicate click." : "Demo stream was already present; duplicates were ignored.", "good");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+
+    $("replay").addEventListener("click", async () => {
+      try {
+        const result = await request("/api/rebuild", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({event_id: 7})});
+        $("canonical").textContent = result.canonical_json;
+        setStatus("Full replay completed from the append-only log.", "good");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+
+    refresh().catch((error) => setStatus(error.message, "error"));
+  </script>
+</body>
+</html>
