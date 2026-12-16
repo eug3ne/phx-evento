@@ -3,6 +3,7 @@
 /public/storage
 /bootstrap/cache/*.php
 /storage/*.key
+offline_attribution/data/*.sqlite3*
 /storage/app/*
 !/storage/app/.gitignore
 /storage/framework/cache/*
