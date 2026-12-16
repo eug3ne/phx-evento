@@ -90,8 +90,6 @@ class AuthAndMeTest extends TestCase
                     'metadata' => [
                         'payment_gateway' => 'stripe',
                         'email_notifications' => true,
-                        'scotty_module' => true,
-                        'scotty_agent_id' => 'agent_42',
                     ],
                 ],
             ],
@@ -101,8 +99,8 @@ class AuthAndMeTest extends TestCase
             ->assertJsonPath('data.attributes.name', 'Carol Updated')
             ->assertJsonPath('data.attributes.payment_gateway', 'stripe')
             ->assertJsonPath('data.attributes.email_notifications', true)
-            ->assertJsonPath('data.attributes.scotty_module', true)
-            ->assertJsonPath('data.attributes.scotty_agent_id', 'agent_42');
+            ->assertJsonMissingPath('data.attributes.scotty_module')
+            ->assertJsonMissingPath('data.attributes.scotty_agent_id');
     }
 
     public function test_users_roles_and_permissions_json_api_resources(): void

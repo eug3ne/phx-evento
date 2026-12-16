@@ -37,7 +37,7 @@ class CreateSubscriptionSessionAction
             'mode' => $isLifetime ? 'payment' : 'subscription',
             'package' => $package,
             'status' => 'open',
-            'url' => (string) config('evento.stripe_checkout_url').Str::random(16),
+            'url' => (string) config('evento.stripe_checkout_url', 'http://localhost/fake-checkout/').Str::random(16),
         ];
 
         return response()->json([

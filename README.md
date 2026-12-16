@@ -1,6 +1,6 @@
 # Evento
 
-**Evento** is a headless event management, ticketing, financial settlement, and attribution analytics API platform built as a modular monolith on **Laravel 13**, **PHP 8.3+**, and **PostgreSQL 15**.
+**Evento** is a deterministic attribution and statistics engine with a thin Laravel scaffold. It derives event and campaign totals from an append-only order, refund, and click log, using exact minor-unit money.
 
 ---
 
@@ -15,9 +15,9 @@
 | **OpenAPI Documentation** | Scramble (`dedoc/scramble`, interactive docs at `/docs/api`) |
 | **Authentication & RBAC** | Laravel Passport 13 (OAuth2) + Spatie Permission |
 | **DTOs & Value Objects** | `spatie/laravel-data` ^4.15 + `brick/money` |
-| **Payments & Billing** | Stripe (`laravel/cashier`, `stripe/stripe-php`) |
-| **Tickets & Calendar** | DomPDF (`barryvdh/laravel-dompdf`), Simple QR Code, iCalendar (`spatie/icalendar-generator`), Google Calendar |
-| **Messaging & Webhooks** | SendGrid (`sendgrid/sendgrid`), Spatie Webhook Server (`spatie/laravel-webhook-server`) |
+| **Attribution** | Append-only events, late-event replay, idempotent ingestion, exact minor-unit totals |
+| **Calendar export** | Local iCalendar output |
+| **External services** | Local defaults; provider integrations are opt-in |
 | **Testing & Quality** | PHPUnit 12 (`phpunit/phpunit` ^12.0), Laravel Pint (`laravel/pint`) |
 
 ---
@@ -28,7 +28,7 @@ Evento is organized as a **Modular Monolith** under `app/Modules/` with shared f
 
 ```text
 app/
-├── Core/                  # Base repositories, DomainObjects, MoneyValue, Retrier, JsonApi engine
+├── Core/                  # Base repositories, DomainObjects, exact money and attribution primitives
 ├── JsonApi/V1/            # 21 JSON:API v1 resource schemas
 ├── Models/                # Eloquent models & relationships
 └── Modules/
@@ -36,10 +36,10 @@ app/
     ├── Identity/          # In-process OAuth2 token issuance, auth actions, /me profile, RBAC
     ├── Catalog/           # Events (items), categories, tags, venues, speakers, sponsors, announcements, surveys, tasks
     ├── Ticketing/         # Tickets, orders, transactional checkout, QR/PDF tickets, door check-in
-    ├── Payments/          # Vendors, fees, payouts, transactions, Stripe PaymentIntents & subscriptions
-    ├── Tracking/          # Affiliates, UTM & click-ID attribution, optimistically-locked event statistics, tracking pixels
-    ├── Messaging/         # Organizer contact emails & SendGrid delivery statistics
-    ├── Assets/            # S3/local media and PDF ticket asset management
+    ├── Payments/          # Existing vendor, fee, payout, and transaction scaffold
+    ├── Tracking/          # Append-only attribution log, deterministic replay, event statistics
+    ├── Messaging/         # Organizer contact emails & local delivery statistics
+    ├── Assets/            # Local media and PDF ticket asset management
     └── Webhooks/          # Inbound (Stripe, Snipcart, transactions) & outbound signed event webhooks
 ```
 
@@ -56,13 +56,15 @@ app/
 - **Transactional Ticketing & Door Check-In (`Ticketing`)**:
   - Atomic order checkout (`POST /api/v1/orders`) with row-level inventory locking, automatic attendee creation, and QR/PDF ticket generation.
   - Hardened door check-in (`PATCH /api/v1/check-in/{id}`) supporting `auth:api` or `X-Door-Key` authentication and strict quantity bounds validation (`0 <= checked_in_qty <= quantity`).
-- **Exact-Decimal Payments & Settlement (`Payments`)**:
-  - Monetary calculations backed by `brick/money` (`MoneyValue`) to eliminate floating-point drift across vendor percentage and fixed fees.
-  - Stripe PaymentIntent generation (`/api/v1/payment/generate`) and subscription lifecycle endpoints (`/api/v1/subscriptions*`).
+- **Replayable Attribution (`Tracking`)**:
+  - Order, refund, and click events are append-only and idempotent by event key.
+  - Late clicks and refunds are replayed in a stable timestamp/event-key order, with money stored as integer minor units.
+  - Incremental ingestion rebuilds from the event log, so the canonical JSON matches a full replay.
+  - Clicks can be recorded at `POST /api/v1/events/{event_id}/clicks`; retries use the `Idempotency-Key` header.
 - **Event Tracking & Attribution Analytics (`Tracking`)**:
   - **Affiliates**: Case-insensitive affiliate code management, sales attribution rollups, and CSV export (`/api/v1/events/{event_id}/affiliates`).
   - **UTM & Click-ID Capture**: Order-level capture and aggregation of `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`, `fbclid`, and `referrer_url`.
-  - **Optimistically-Locked Event Statistics**: Concurrency-safe `event_statistics` and `event_daily_statistics` (`version`-checked atomic updates with `Retrier` backoff) across order creation, partial/full refunds, cancellation, and reactivation.
+  - **Rebuilt Projections**: `event_statistics` and `event_daily_statistics` are projections of the event log, not the source of truth.
   - **Tracking Pixels**: Validated Facebook Pixel, Google Analytics 4 (`G-XXXXXXXX`), Google Tag Manager (`GTM-XXXXXX` with SaaS XSS protection), and TikTok Pixel configuration.
 - **Security Hardening**:
   - Named rate limiters (`auth-login`, `auth-register`, `auth-password`, `public-checkout`, `public-attendees`, `public-bookings`, `contact-organizer`, `door-checkin`) and honeypot/link-count spam protection (`SpamGuardMiddleware`).
@@ -88,7 +90,7 @@ composer install
 
 ### 2. Configure Environment Variables
 
-Copy `.env.example` to `.env`, generate the application key, and generate the Hashids salt:
+Copy `.env.example` to `.env`, generate local application secrets, and generate the Hashids salt:
 
 ```bash
 cp .env.example .env
@@ -96,16 +98,15 @@ php artisan key:generate
 php artisan salt:generate
 ```
 
-Configure your database and service credentials in `.env`:
-- `DB_CONNECTION=pgsql`, `DB_HOST=127.0.0.1`, `DB_PORT=5432`, `DB_DATABASE=evento`, `DB_USERNAME=evento`, `DB_PASSWORD=secret`
+Configure your database in `.env` for the full Laravel scaffold:
+- `DB_CONNECTION=pgsql`, `DB_HOST=127.0.0.1`, `DB_PORT=5432`, `DB_DATABASE=evento`, `DB_USERNAME=evento`, `DB_PASSWORD=`
 - `APP_SALT`: Salt used for Hashids event short codes
-- `EVENTO_DOOR_CHECKIN_KEY`: Shared secret for `X-Door-Key` scanner check-in requests
-- `STRIPE_KEY`, `STRIPE_SECRET`, `STRIPE_WEBHOOK_SECRET`
-- `SENDGRID_API_KEY`
+
+Attribution engine tests need no database or provider credentials. Email defaults to local logging and uploads default to local storage. Live Stripe requests require the optional Stripe SDK, `STRIPE_LIVE_ENABLED=true`, and credentials.
 
 ### 3. Run Database Migrations & Seeders
 
-Ensure the PostgreSQL database exists, then run database schema migrations and seed initial RBAC roles and permissions:
+For the full Laravel scaffold, ensure the PostgreSQL database exists, then run migrations and seed initial RBAC roles and permissions:
 
 ```bash
 php artisan migrate --seed

@@ -98,6 +98,7 @@ class PaymentsAssetsMessagingWebhooksTest extends TestCase
         ]);
         Passport::actingAs($user, [], 'api');
 
+        config(['evento.stripe_secret' => 'local_fake_secret_not_used']);
         $this->getJson('/api/v1/payment/generate')
             ->assertStatus(200)
             ->assertJsonPath('data.type', 'payment_intent')
@@ -233,6 +234,7 @@ class PaymentsAssetsMessagingWebhooksTest extends TestCase
         $dispatcher = app(WebhookDispatchService::class);
         $count = $dispatcher->dispatchEvent('order.created', ['order_id' => 55], $item->id);
         $this->assertSame(1, $count);
+        Http::assertNothingSent();
         $this->assertDatabaseHas('webhook_logs', [
             'event_type' => 'order.created',
             'response_code' => 200,

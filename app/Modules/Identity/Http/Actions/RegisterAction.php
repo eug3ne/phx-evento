@@ -49,7 +49,7 @@ class RegisterAction
                 'name' => (string) $request->input('name'),
                 'email' => (string) $request->input('email'),
                 'password' => (string) $request->input('password'),
-                'currency' => (string) ($request->input('currency') ?? config('evento.cashier_currency', 'aud')),
+                'currency' => (string) ($request->input('currency') ?? config('evento.default_currency', 'aud')),
                 'uuid' => (string) Str::uuid(),
                 'remember_token' => Str::random(60),
                 'profile_image' => (string) ($request->input('profile_image') ?? config('evento.defaults.avatar_url')),

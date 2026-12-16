@@ -44,11 +44,6 @@ class Order extends Model
 
     protected $casts = [
         'json' => 'array',
-        'total_gross' => 'float',
-        'total_before_additions' => 'float',
-        'total_tax' => 'float',
-        'total_fee' => 'float',
-        'total_refunded' => 'float',
         'statistics_decremented_at' => 'datetime',
     ];
 

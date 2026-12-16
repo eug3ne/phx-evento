@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Tracking\Http\Actions;
 
+use App\Core\Attribution\MoneyMinorUnits;
 use App\Core\JsonApi\JsonApiSerializer;
 use App\Models\Attendee;
 use App\Models\CheckInList;
 use App\Models\EventDailyStatistic;
 use App\Models\EventStatistic;
 use App\Models\Item;
-use App\Models\Order;
 use App\Models\WaitlistEntry;
+use App\Modules\Tracking\Services\AttributionEventLog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -19,6 +20,7 @@ class EventStatsAction
 {
     public function __construct(
         private readonly JsonApiSerializer $serializer,
+        private readonly AttributionEventLog $eventLog,
     ) {}
 
     public function eventStats(int $eventId, Request $request): JsonResponse
@@ -36,8 +38,17 @@ class EventStatsAction
                 'orders_created' => 0,
                 'orders_cancelled' => 0,
                 'version' => 1,
+                'clicks_count' => 0,
+                'sales_total_gross_minor' => 0,
+                'sales_total_before_additions_minor' => 0,
+                'total_tax_minor' => 0,
+                'total_fee_minor' => 0,
+                'total_refunded_minor' => 0,
             ]
         );
+        if ($stat->attribution_snapshot === null) {
+            $stat = $this->eventLog->rebuild($eventId);
+        }
 
         $dailyQuery = EventDailyStatistic::where('event_id', $eventId)->orderBy('date');
         if ($request->filled('start_date') && $request->filled('end_date')) {
@@ -45,26 +56,40 @@ class EventStatsAction
         }
         $dailyStats = $dailyQuery->get();
 
-        $utmStats = Order::query()
-            ->whereHas('items', fn ($q) => $q->where('items.id', $eventId))
-            ->whereNotNull('utm_source')
-            ->selectRaw('utm_source, utm_medium, utm_campaign, COUNT(*) as orders_count, COALESCE(SUM(total_gross), 0) as total_gross')
-            ->groupBy('utm_source', 'utm_medium', 'utm_campaign')
-            ->get();
+        $utmStats = array_values(array_filter(array_map(
+            static fn (array $group): array => [
+                'utm_source' => $group['utm_source'],
+                'utm_medium' => $group['utm_medium'],
+                'utm_campaign' => $group['utm_campaign'],
+                'orders_count' => $group['orders_count'],
+                'clicks' => $group['clicks'],
+                'total_gross' => (float) MoneyMinorUnits::toDecimal($group['gross_minor']),
+                'gross_minor' => $group['gross_minor'],
+                'refunded_minor' => $group['refunded_minor'],
+            ],
+            $stat->attribution_snapshot['groups'] ?? []
+        ), static fn (array $group): bool => $group['utm_source'] !== null));
 
         return response()->json([
             'data' => [
                 'event_id' => $eventId,
+                'currency' => $stat->attribution_snapshot['currency'] ?? strtoupper((string) config('evento.default_currency', 'AUD')),
                 'products_sold' => (int) $stat->products_sold,
                 'attendees_registered' => (int) $stat->attendees_registered,
-                'sales_total_gross' => (float) $stat->sales_total_gross,
-                'sales_total_before_additions' => (float) $stat->sales_total_before_additions,
-                'total_tax' => (float) $stat->total_tax,
-                'total_fee' => (float) $stat->total_fee,
-                'total_refunded' => (float) $stat->total_refunded,
+                'sales_total_gross_minor' => (int) $stat->sales_total_gross_minor,
+                'sales_total_before_additions_minor' => (int) $stat->sales_total_before_additions_minor,
+                'total_tax_minor' => (int) $stat->total_tax_minor,
+                'total_fee_minor' => (int) $stat->total_fee_minor,
+                'total_refunded_minor' => (int) $stat->total_refunded_minor,
+                'sales_total_gross' => (float) MoneyMinorUnits::toDecimal((int) $stat->sales_total_gross_minor),
+                'sales_total_before_additions' => (float) MoneyMinorUnits::toDecimal((int) $stat->sales_total_before_additions_minor),
+                'total_tax' => (float) MoneyMinorUnits::toDecimal((int) $stat->total_tax_minor),
+                'total_fee' => (float) MoneyMinorUnits::toDecimal((int) $stat->total_fee_minor),
+                'total_refunded' => (float) MoneyMinorUnits::toDecimal((int) $stat->total_refunded_minor),
                 'orders_created' => (int) $stat->orders_created,
                 'orders_cancelled' => (int) $stat->orders_cancelled,
                 'version' => (int) $stat->version,
+                'clicks' => (int) $stat->clicks_count,
                 'daily_stats' => $dailyStats,
                 'utm_attribution' => $utmStats,
             ],
@@ -75,6 +100,38 @@ class EventStatsAction
     {
         $eventIds = Item::where('user_id', $organizerId)->pluck('id');
         $stats = EventStatistic::whereIn('event_id', $eventIds)->get();
+        foreach ($stats as $index => $stat) {
+            if ($stat->attribution_snapshot === null) {
+                $stats[$index] = $this->eventLog->rebuild((int) $stat->event_id);
+            }
+        }
+        $currencyTotals = [];
+
+        foreach ($stats as $stat) {
+            $currency = $stat->attribution_snapshot['currency'] ?? strtoupper((string) config('evento.default_currency', 'AUD'));
+            $currencyTotals[$currency] ??= [
+                'currency' => $currency,
+                'sales_total_gross_minor' => 0,
+                'sales_total_before_additions_minor' => 0,
+                'total_tax_minor' => 0,
+                'total_fee_minor' => 0,
+                'total_refunded_minor' => 0,
+            ];
+
+            foreach ([
+                'sales_total_gross_minor',
+                'sales_total_before_additions_minor',
+                'total_tax_minor',
+                'total_fee_minor',
+                'total_refunded_minor',
+            ] as $field) {
+                $currencyTotals[$currency][$field] += (int) $stat->{$field};
+            }
+        }
+
+        ksort($currencyTotals);
+        $currencyTotals = array_values($currencyTotals);
+        $singleCurrencyTotals = count($currencyTotals) === 1 ? $currencyTotals[0] : null;
 
         return response()->json([
             'data' => [
@@ -82,11 +139,12 @@ class EventStatsAction
                 'total_events' => $eventIds->count(),
                 'products_sold' => (int) $stats->sum('products_sold'),
                 'attendees_registered' => (int) $stats->sum('attendees_registered'),
-                'sales_total_gross' => round((float) $stats->sum('sales_total_gross'), 2),
-                'sales_total_before_additions' => round((float) $stats->sum('sales_total_before_additions'), 2),
-                'total_tax' => round((float) $stats->sum('total_tax'), 2),
-                'total_fee' => round((float) $stats->sum('total_fee'), 2),
-                'total_refunded' => round((float) $stats->sum('total_refunded'), 2),
+                'sales_total_gross' => $singleCurrencyTotals ? (float) MoneyMinorUnits::toDecimal($singleCurrencyTotals['sales_total_gross_minor']) : ($currencyTotals === [] ? 0.0 : null),
+                'sales_total_before_additions' => $singleCurrencyTotals ? (float) MoneyMinorUnits::toDecimal($singleCurrencyTotals['sales_total_before_additions_minor']) : ($currencyTotals === [] ? 0.0 : null),
+                'total_tax' => $singleCurrencyTotals ? (float) MoneyMinorUnits::toDecimal($singleCurrencyTotals['total_tax_minor']) : ($currencyTotals === [] ? 0.0 : null),
+                'total_fee' => $singleCurrencyTotals ? (float) MoneyMinorUnits::toDecimal($singleCurrencyTotals['total_fee_minor']) : ($currencyTotals === [] ? 0.0 : null),
+                'total_refunded' => $singleCurrencyTotals ? (float) MoneyMinorUnits::toDecimal($singleCurrencyTotals['total_refunded_minor']) : ($currencyTotals === [] ? 0.0 : null),
+                'currency_totals' => $currencyTotals,
                 'orders_created' => (int) $stats->sum('orders_created'),
                 'orders_cancelled' => (int) $stats->sum('orders_cancelled'),
             ],

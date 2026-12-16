@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Messaging\Http\Actions;
 
 use App\Core\JsonApi\JsonApiSerializer;
-use App\Modules\Messaging\Services\SendGridService;
+use App\Modules\Messaging\Services\EmailDeliveryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Validator;
 class ContactOrganizerAction
 {
     public function __construct(
-        private readonly SendGridService $sendGridService,
+        private readonly EmailDeliveryService $emailDeliveryService,
         private readonly JsonApiSerializer $serializer,
     ) {}
 
@@ -33,7 +33,7 @@ class ContactOrganizerAction
             return $this->serializer->validationErrorResponse($validator->errors()->toArray(), 422);
         }
 
-        $delivery = $this->sendGridService->sendContactOrganizerEmail($request->all());
+        $delivery = $this->emailDeliveryService->sendContactOrganizerEmail($request->all());
 
         return response()->json([
             'data' => [

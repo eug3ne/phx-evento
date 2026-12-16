@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ticketing\Services;
 
+use App\Core\Attribution\MoneyMinorUnits;
 use App\Models\Order;
 use App\Modules\Catalog\Services\ItemService;
 use App\Modules\Tracking\Services\EventStatisticsManager;
@@ -37,7 +38,7 @@ class RegisterAttendeeService
             $totalProductsSold = 0;
             $totalAttendeesRegistered = 0;
             $primaryEventId = null;
-            $grossSum = 0.00;
+            $grossMinorSum = 0;
 
             foreach ($tickets as $ticket) {
                 if (! is_array($ticket)) {
@@ -59,12 +60,13 @@ class RegisterAttendeeService
 
                 $ticket['item_id'] = $itemId;
                 $ticket['ticket_id'] = $ticketId;
-                $attendee = $this->attendeeService->createSingleAttendee($ticket, $orderId);
+                $this->attendeeService->createSingleAttendee($ticket, $orderId);
 
                 $qty = max(1, (int) ($ticket['quantity'] ?? 1));
                 $totalProductsSold += $qty;
                 $totalAttendeesRegistered += 1;
-                $grossSum += (float) ($attendee->final_price ?: $attendee->price) * $qty;
+                $unitPrice = $ticket['final_price'] ?? $ticket['price'] ?? '0.00';
+                $grossMinorSum += MoneyMinorUnits::fromDecimal((string) $unitPrice) * $qty;
 
                 if ($itemId > 0 && $ticketId > 0) {
                     $this->itemService->updateExistingTicketsAndPivotRecords([[
@@ -77,9 +79,9 @@ class RegisterAttendeeService
                 }
             }
 
-            if ($grossSum > 0 && (float) $order->total_gross === 0.0) {
-                $order->total_gross = round($grossSum, 2);
-                $order->total_before_additions = round($grossSum, 2);
+            if ($grossMinorSum > 0 && MoneyMinorUnits::fromDecimal((string) ($order->total_gross ?? '0.00')) === 0) {
+                $order->total_gross = MoneyMinorUnits::toDecimal($grossMinorSum);
+                $order->total_before_additions = MoneyMinorUnits::toDecimal($grossMinorSum);
                 $order->save();
             }
 

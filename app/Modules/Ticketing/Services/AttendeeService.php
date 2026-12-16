@@ -129,7 +129,7 @@ class AttendeeService
                 'name' => (string) $attendeeName,
                 'email' => (string) $attendeeEmail,
                 'password' => Str::random(12),
-                'currency' => config('evento.cashier_currency', 'aud'),
+                'currency' => config('evento.default_currency', 'aud'),
                 'remember_token' => Str::random(60),
                 'profile_image' => (string) config('evento.defaults.avatar_url'),
             ]);

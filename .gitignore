@@ -17,6 +17,7 @@
 !/storage/logs/.gitignore
 .DS_Store
 .idea
+.openidea/
 .env
 .env.backup
 .env.production

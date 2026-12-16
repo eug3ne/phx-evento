@@ -66,7 +66,7 @@ class EventTrackingAndAnalyticsTest extends TestCase
             ->assertStatus(204);
     }
 
-    public function test_optimistically_locked_event_statistics_lifecycle_and_endpoints(): void
+    public function test_replayable_event_statistics_lifecycle_and_endpoints(): void
     {
         $organizer = User::create([
             'name' => 'Stats Organizer',
@@ -86,41 +86,45 @@ class EventTrackingAndAnalyticsTest extends TestCase
             'utm_source' => 'google',
             'utm_medium' => 'cpc',
             'utm_campaign' => 'brand_search',
+            'gclid' => 'click-1',
+            'created_at' => '2026-03-02 10:00:00',
         ]);
         $order->items()->attach($event->id);
 
         $manager = app(EventStatisticsManager::class);
 
-        // 1. Increment for order
+        // 1. Append an order event
         $stat = $manager->incrementForOrder($order, $event->id, productsSold: 3, attendeesRegistered: 2);
         $this->assertSame(3, $stat->products_sold);
         $this->assertSame(2, $stat->attendees_registered);
         $this->assertSame(150.0, (float) $stat->sales_total_gross);
         $this->assertSame(1, $stat->orders_created);
+        $this->assertSame(1, $stat->version);
+
+        // 2. Partial refund uses an explicit event ID for idempotent retries.
+        $stat = $manager->updateForRefund($order, '50.00', 'refund-1', '2026-03-03T10:00:00Z', $event->id);
+        $this->assertSame(50.0, (float) $stat->total_refunded);
+        $this->assertSame(2, $stat->version);
+        $stat = $manager->updateForRefund($order, '50.00', 'refund-1', '2026-03-03T10:00:00Z', $event->id);
         $this->assertSame(2, $stat->version);
 
-        // 2. Partial refund
-        $stat = $manager->updateForRefund($order, 50.00, $event->id);
-        $this->assertSame(50.0, (float) $stat->total_refunded);
-        $this->assertSame(3, $stat->version);
-
-        // 3. Cancel order (idempotent via statistics_decremented_at)
-        $stat = $manager->decrementForCancelledOrder($order, $event->id, productsSold: 3, attendeesRegistered: 2);
+        // 3. Cancellation and reactivation are also appended as events.
+        $stat = $manager->decrementForCancelledOrder($order, 'cancel-1', '2026-03-04T10:00:00Z', $event->id);
         $this->assertSame(0, $stat->products_sold);
         $this->assertSame(0.0, (float) $stat->sales_total_gross);
         $this->assertSame(1, $stat->orders_cancelled);
-        $this->assertSame(4, $stat->version);
+        $this->assertSame(3, $stat->version);
 
         // Calling decrement again is a no-op
-        $statAgain = $manager->decrementForCancelledOrder($order, $event->id, productsSold: 3, attendeesRegistered: 2);
-        $this->assertSame(4, $statAgain->version);
+        $statAgain = $manager->decrementForCancelledOrder($order, 'cancel-1', '2026-03-04T10:00:00Z', $event->id);
+        $this->assertSame(3, $statAgain->version);
 
         // 4. Reactivate order
-        $stat = $manager->reactivateOrder($order, $event->id, productsSold: 3, attendeesRegistered: 2);
+        $stat = $manager->reactivateOrder($order, 'reactivate-1', '2026-03-05T10:00:00Z', $event->id);
         $this->assertSame(3, $stat->products_sold);
         $this->assertSame(150.0, (float) $stat->sales_total_gross);
         $this->assertSame(0, $stat->orders_cancelled);
-        $this->assertSame(5, $stat->version);
+        $this->assertSame(4, $stat->version);
 
         // Waitlist & Check-in list setup
         WaitlistEntry::create([
@@ -150,9 +154,24 @@ class EventTrackingAndAnalyticsTest extends TestCase
 
         Passport::actingAs($organizer, [], 'api');
 
+        $clickPayload = [
+            'click_id' => 'click-1',
+            'occurred_at' => '2026-03-01T10:00:00Z',
+            'utm_source' => 'google',
+            'utm_medium' => 'cpc',
+            'utm_campaign' => 'brand_search',
+        ];
+        $this->postJson("/api/v1/events/{$event->id}/clicks", $clickPayload)
+            ->assertStatus(202)
+            ->assertJsonPath('data.duplicate', false);
+        $this->postJson("/api/v1/events/{$event->id}/clicks", $clickPayload)
+            ->assertStatus(200)
+            ->assertJsonPath('data.duplicate', true);
+
         $this->getJson("/api/v1/events/{$event->id}/stats")
             ->assertStatus(200)
             ->assertJsonPath('data.products_sold', 3)
+            ->assertJsonPath('data.clicks', 1)
             ->assertJsonPath('data.utm_attribution.0.utm_source', 'google');
 
         $this->getJson("/api/v1/organizers/{$organizer->id}/stats")

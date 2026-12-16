@@ -26,11 +26,10 @@ return [
         'client_cache_ttl' => (int) env('EVENTO_OAUTH_CLIENT_CACHE_TTL', 86500),
     ],
 
-    'stripe_key' => env('STRIPE_KEY', ''),
     'stripe_secret' => env('STRIPE_SECRET', ''),
-    'stripe_webhook_secret' => env('STRIPE_WEBHOOK_SECRET', ''),
-    'stripe_checkout_url' => env('STRIPE_CHECKOUT_URL', 'https://checkout.stripe.com/pay/cs_test_'),
-    'cashier_currency' => env('CASHIER_CURRENCY', 'aud'),
+    'stripe_checkout_url' => env('STRIPE_CHECKOUT_URL', 'http://localhost/fake-checkout/'),
+    'stripe_live_enabled' => (bool) env('STRIPE_LIVE_ENABLED', false),
+    'default_currency' => env('DEFAULT_CURRENCY', 'aud'),
 
     'vendor_percentage_fee' => (float) env('EVENTO_VENDOR_PERCENTAGE_FEE', 0.05),
     'vendor_fixed_fee' => (float) env('EVENTO_VENDOR_FIXED_FEE', 0.50),
@@ -40,11 +39,12 @@ return [
     'platform_percentage_fee' => (float) env('EVENTO_PLATFORM_PERCENTAGE_FEE', 2.00),
     'platform_fixed_fee' => (float) env('EVENTO_PLATFORM_FIXED_FEE', 0.00),
 
-    'sendgrid_api_key' => env('SENDGRID_API_KEY', ''),
     'snipcart_secret_key' => env('SNIPCART_SECRET_KEY', ''),
     'snipcart_webhook_secret' => env('SNIPCART_WEBHOOK_SECRET', env('SNIPCART_SECRET_KEY', '')),
+    'transaction_webhook_secret' => env('EVENTO_TRANSACTION_WEBHOOK_SECRET', ''),
     'door_checkin_key' => env('EVENTO_DOOR_CHECKIN_KEY', ''),
     'webhook_timeout_seconds' => (int) env('WEBHOOK_DISPATCH_TIMEOUT_SECONDS', 10),
+    'webhook_live_enabled' => (bool) env('WEBHOOK_DISPATCH_LIVE_ENABLED', false),
 
     'is_saas_mode' => (bool) env('EVENTO_SAAS_MODE', false),
 
@@ -67,8 +67,7 @@ return [
         'snipcart_enabled' => (bool) env('FEATURE_SNIPCART_ENABLED', true),
     ],
 
-    'google_calendar' => [
-        'impersonate_email' => env('GOOGLE_CALENDAR_IMPERSONATE_EMAIL', 'event@evento.com'),
-        'prodid' => env('GOOGLE_CALENDAR_PRODID', '-//Evento//EN'),
+    'calendar' => [
+        'prodid' => env('CALENDAR_PRODID', '-//Evento//EN'),
     ],
 ];

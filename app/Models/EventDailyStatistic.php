@@ -28,6 +28,12 @@ class EventDailyStatistic extends Model
         'orders_created',
         'orders_cancelled',
         'version',
+        'clicks_count',
+        'sales_total_gross_minor',
+        'sales_total_before_additions_minor',
+        'total_tax_minor',
+        'total_fee_minor',
+        'total_refunded_minor',
     ];
 
     protected $casts = [
@@ -42,6 +48,12 @@ class EventDailyStatistic extends Model
         'orders_created' => 'integer',
         'orders_cancelled' => 'integer',
         'version' => 'integer',
+        'clicks_count' => 'integer',
+        'sales_total_gross_minor' => 'integer',
+        'sales_total_before_additions_minor' => 'integer',
+        'total_tax_minor' => 'integer',
+        'total_fee_minor' => 'integer',
+        'total_refunded_minor' => 'integer',
     ];
 
     public function event(): BelongsTo

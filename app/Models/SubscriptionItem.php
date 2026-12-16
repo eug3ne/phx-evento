@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Models;
 
-use Laravel\Cashier\SubscriptionItem as CashierSubscriptionItem;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class SubscriptionItem extends CashierSubscriptionItem
+class SubscriptionItem extends Model
 {
+    protected $table = 'subscription_items';
+
     protected $fillable = [
         'subscription_id',
         'stripe_id',
@@ -15,4 +18,13 @@ class SubscriptionItem extends CashierSubscriptionItem
         'stripe_price',
         'quantity',
     ];
+
+    protected $casts = [
+        'quantity' => 'integer',
+    ];
+
+    public function subscription(): BelongsTo
+    {
+        return $this->belongsTo(Subscription::class);
+    }
 }

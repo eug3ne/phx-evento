@@ -1,8 +1,8 @@
 {
     "name": "phx-eventorama/evento",
     "type": "project",
-    "description": "Evento - Headless Event Management, Ticketing, Settlement, and Analytics Platform",
-    "keywords": ["events", "ticketing", "analytics", "json-api", "laravel"],
+    "description": "Evento - Replayable Attribution and Statistics Engine",
+    "keywords": ["attribution", "analytics", "laravel", "php"],
     "license": "Apache-2.0",
     "require": {
         "php": "^8.3",
@@ -16,19 +16,14 @@
         "guzzlehttp/guzzle": "^7.8",
         "hashids/hashids": "^4.1 || ^5.0",
         "laravel-json-api/laravel": "^5.3",
-        "laravel/cashier": "^15.0 || ^16.0",
         "laravel/framework": "^13.0",
         "laravel/passport": "^13.11",
         "laravel/tinker": "^3.0",
-        "league/flysystem-aws-s3-v3": "^3.0",
-        "sendgrid/sendgrid": "^8.1",
         "simplesoftwareio/simple-qrcode": "^4.2",
         "spatie/icalendar-generator": "^3.0",
         "spatie/laravel-data": "^4.15",
-        "spatie/laravel-google-calendar": "^3.8",
         "spatie/laravel-permission": "^6.0 || ^7.0",
-        "spatie/laravel-webhook-server": "^3.8",
-        "stripe/stripe-php": "^17.0"
+        "spatie/laravel-webhook-server": "^3.8"
     },
     "require-dev": {
         "fakerphp/faker": "^1.24",
@@ -37,6 +32,10 @@
         "mockery/mockery": "^1.6",
         "nunomaduro/collision": "^8.1",
         "phpunit/phpunit": "^12.0"
+    },
+    "suggest": {
+        "league/flysystem-aws-s3-v3": "Optional adapter for explicitly configured S3 storage.",
+        "stripe/stripe-php": "Optional dependency for the explicitly enabled Stripe payment adapter."
     },
     "autoload": {
         "psr-4": {

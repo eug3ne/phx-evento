@@ -21,7 +21,6 @@ class ItemMetadata extends Model
         'event_faqs',
         'event_host',
         'refund_policy',
-        'google_calendar_id',
         'google_analytics_id',
         'show_on_collection',
         'show_latest_announcement',

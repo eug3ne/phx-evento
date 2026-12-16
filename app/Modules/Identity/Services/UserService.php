@@ -35,8 +35,6 @@ class UserService
             'email_list' => Arr::get($rawMeta, 'email_list'),
             'slack_notifications' => (bool) Arr::get($rawMeta, 'slack_notifications', false),
             'slack_token' => Arr::get($rawMeta, 'slack_token'),
-            'scotty_module' => (bool) Arr::get($rawMeta, 'scotty_module', false),
-            'scotty_agent_id' => Arr::get($rawMeta, 'scotty_agent_id'),
             'memories_module' => (bool) Arr::get($rawMeta, 'memories_module', false),
             'memories_code_id' => Arr::get($rawMeta, 'memories_code_id'),
             'bifrost_module' => (bool) Arr::get($rawMeta, 'bifrost_module', false),

@@ -21,7 +21,7 @@ class TransactionWebhookAction
 
     public function __invoke(Request $request): JsonResponse
     {
-        $secret = (string) config('evento.stripe_webhook_secret', '');
+        $secret = (string) config('evento.transaction_webhook_secret', '');
         if ($secret !== '' && $request->headers->has('X-Webhook-Signature')) {
             $expected = hash_hmac('sha256', (string) $request->getContent(), $secret);
             if (! hash_equals($expected, (string) $request->header('X-Webhook-Signature'))) {

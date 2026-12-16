@@ -6,10 +6,14 @@ namespace App\Modules\Webhooks\Services;
 
 use App\Models\Webhook;
 use App\Models\WebhookLog;
-use Illuminate\Support\Facades\Http;
+use App\Modules\Webhooks\Contracts\WebhookTransport;
 
 class WebhookDispatchService
 {
+    public function __construct(
+        private readonly WebhookTransport $transport,
+    ) {}
+
     public function dispatchEvent(string $eventType, array $payload, ?int $eventId = null, ?int $userId = null): int
     {
         $query = Webhook::query()->where('status', 'ENABLED');
@@ -43,17 +47,18 @@ class WebhookDispatchService
             $responseBody = '';
 
             try {
-                $response = Http::timeout((int) config('evento.webhook_timeout_seconds', 10))
-                    ->withHeaders([
+                $response = $this->transport->post(
+                    $webhook->url,
+                    $jsonBody,
+                    [
                         'Content-Type' => 'application/json',
                         'X-Evento-Signature' => $signature,
                         'X-Evento-Event' => $eventType,
-                    ])
-                    ->withBody($jsonBody, 'application/json')
-                    ->post($webhook->url);
+                    ]
+                );
 
-                $statusCode = $response->status();
-                $responseBody = $response->body();
+                $statusCode = $response['status'];
+                $responseBody = $response['body'];
             } catch (\Throwable $e) {
                 $statusCode = 500;
                 $responseBody = $e->getMessage();

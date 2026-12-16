@@ -31,8 +31,4 @@ return [
         'name' => env('MAIL_FROM_NAME', 'Evento'),
     ],
 
-    'templates' => [
-        'contact_organizer' => env('SENDGRID_CONTACT_ORGANIZER_TEMPLATE_ID', 'd-contact-organizer'),
-        'ticket_confirmation' => env('SENDGRID_TICKET_TEMPLATE_ID', 'd-ticket-confirmation'),
-    ],
 ];

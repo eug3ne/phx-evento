@@ -27,8 +27,6 @@ class UserSchema extends AbstractSchema
             'payment_gateway' => $resource->metadata->payment_gateway ?? null,
             'snipcart_token' => $resource->metadata->snipcart_token ?? null,
             'stripe_token' => $resource->metadata->stripe_token ?? null,
-            'scotty_module' => $resource->metadata->scotty_module ?? false,
-            'scotty_agent_id' => $resource->metadata->scotty_agent_id ?? null,
             'created_at' => optional($resource->created_at)->format('Y-m-d H:i:s'),
             'updated_at' => optional($resource->updated_at)->format('Y-m-d H:i:s'),
         ];

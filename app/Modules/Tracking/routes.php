@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 use App\Modules\Tracking\Http\Actions\AffiliateController;
 use App\Modules\Tracking\Http\Actions\EventStatsAction;
+use App\Modules\Tracking\Http\Actions\RecordClickAction;
 use App\Modules\Tracking\Http\Actions\TrackingPixelsAction;
 use Illuminate\Support\Facades\Route;
+
+Route::post('/api/v1/events/{event_id}/clicks', RecordClickAction::class)
+    ->middleware(['api', 'throttle:public-checkout'])
+    ->name('events.clicks.store');
 
 Route::prefix('api/v1')->middleware(['api', 'auth:api'])->group(function (): void {
     // Affiliates
