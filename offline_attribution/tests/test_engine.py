@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+import multiprocessing
 import random
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
 
 from offline_attribution.engine import EventValidationError, canonical_json, replay
 from offline_attribution.money import from_minor_units, to_minor_units
-from offline_attribution.store import AttributionStore, EventKeyConflict
+from offline_attribution.store import AttributionStore, merge_partitioned_logs
 
 
 ORDER = {
@@ -50,6 +50,37 @@ CLICK = {
         "utm_campaign": "march",
     },
 }
+
+ORDER_2 = {
+    "event_key": "order:order-2:event-7",
+    "event_id": 7,
+    "type": "order",
+    "occurred_at": "2026-03-05T10:00:00Z",
+    "order_id": "order-2",
+    "click_id": "click-2",
+    "currency": "AUD",
+    "gross_minor": 2000,
+    "products_sold": 1,
+    "attendees_registered": 1,
+}
+
+CLICK_2 = {
+    "event_key": "click:click-2:event-7",
+    "event_id": 7,
+    "type": "click",
+    "occurred_at": "2026-03-04T10:00:00Z",
+    "click_id": "click-2",
+    "attribution": {"utm_source": "organic"},
+}
+
+
+def _write_partition(path: str, events: list[dict]) -> None:
+    store = AttributionStore(path)
+    try:
+        for event in events:
+            store.append(event)
+    finally:
+        store.close()
 
 
 class MoneyTests(unittest.TestCase):
@@ -118,16 +149,38 @@ class AppendOnlyStoreTests(unittest.TestCase):
                 store._connection.execute("DELETE FROM attribution_events")
             store.close()
 
-    def test_concurrent_idempotent_appends_reconcile_without_lost_events(self) -> None:
+    def test_parallel_partition_writers_merge_to_identical_canonical_json(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            store = AttributionStore(Path(directory) / "concurrent.sqlite3")
-            with ThreadPoolExecutor(max_workers=8) as executor:
-                results = list(executor.map(lambda _: store.append(ORDER), range(16)))
+            partitions = {
+                Path(directory) / "writer-a.sqlite3": [REFUND, ORDER],
+                Path(directory) / "writer-b.sqlite3": [CLICK, ORDER_2],
+                Path(directory) / "writer-c.sqlite3": [CLICK_2, CLICK],
+            }
+            context = multiprocessing.get_context("spawn")
+            writers = [
+                context.Process(target=_write_partition, args=(str(path), events))
+                for path, events in partitions.items()
+            ]
 
-            self.assertEqual(1, sum(result["inserted"] for result in results))
-            self.assertEqual(1, len(store.events(7)))
-            self.assertEqual(1001, store.snapshot(7)["totals"]["sales_total_gross_minor"])
-            store.close()
+            for writer in writers:
+                writer.start()
+            for writer in writers:
+                writer.join(timeout=30)
+                if writer.is_alive():
+                    writer.terminate()
+                    writer.join()
+                self.assertEqual(0, writer.exitcode)
+
+            partition_paths = list(partitions)
+            forward = merge_partitioned_logs(7, partition_paths)
+            reverse = merge_partitioned_logs(7, list(reversed(partition_paths)))
+            expected = replay(7, [REFUND, ORDER, CLICK, ORDER_2, CLICK_2])
+
+            self.assertEqual(canonical_json(expected), forward["canonical_json"])
+            self.assertEqual(forward["canonical_json"], reverse["canonical_json"])
+            self.assertEqual(3001, forward["snapshot"]["totals"]["sales_total_gross_minor"])
+            self.assertEqual(333, forward["snapshot"]["totals"]["total_refunded_minor"])
+            self.assertEqual(2, forward["snapshot"]["totals"]["clicks"])
 
 
 if __name__ == "__main__":
